@@ -2,6 +2,9 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<!-- 🛡️ Seguridad (27/11/2026): la página y el panel solo pueden conectarse con Google (Apps Script, inicio de sesión, Drive)
+     y cargar imágenes, letras y vídeos de los sitios de la lista. Si algo dejara de verse, quita esta línea y avisa. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com https://*.google.com https://*.gstatic.com https://*.ggpht.com https://*.googleapis.com https://api.qrserver.com https://panel.escenikamicroteatro.com; media-src 'self' blob: https://drive.google.com https://*.googleusercontent.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com; frame-src 'self' https://accounts.google.com https://drive.google.com https://*.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#100C0A">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -48,17 +51,9 @@
   .btn{display:block;width:100%;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:15px;cursor:pointer;margin-top:10px}
   .btn.p{background:#100C0A;color:#fff} .btn.s{background:#eef0f4;color:#1d1d1f}
   .pie{color:#9a9da6;font-size:12px;margin-top:22px}
-  .pie.autoria{margin-top:4px} .pie.autoria a{color:#6b6f7b;font-weight:600}
   .giro{display:inline-block;width:18px;height:18px;border:3px solid #e3e5ea;border-top-color:#C8102E;border-radius:50%;animation:g 1s linear infinite;vertical-align:-4px;margin-right:6px}
   @keyframes g{to{transform:rotate(360deg)}}
   .oculto{display:none}
-  /* ✉️ Entrar con el correo (sin cuenta de Google) */
-  .campo{display:block;width:100%;border:1px solid #d8dbe2;border-radius:12px;padding:12px;font:inherit;font-size:16px;margin-top:10px;text-align:left;background:#fff;color:#1d1d1f}
-  .campo:focus{outline:2px solid #100C0A;outline-offset:1px;border-color:#100C0A}
-  .campo.codigo{text-align:center;font-size:24px;letter-spacing:8px;font-weight:700}
-  .enlace{background:none;border:0;color:#1d1d1f;text-decoration:underline;text-underline-offset:3px;font:inherit;font-size:14px;cursor:pointer;margin-top:14px;padding:6px}
-  .nota{font-size:13px;color:#666;margin-top:8px;text-align:left}
-  label.t{display:block;text-align:left;font-size:13px;font-weight:700;color:#444;margin-top:14px}
 </style>
 </head>
 <body>
@@ -70,12 +65,10 @@
       <h1>Entra en Escenika</h1>
       <p>Con tu cuenta de Google.</p>
       <div id="boton"></div>
-      <button class="enlace" type="button" onclick="__eskCorreo()">¿No tienes Gmail? Entra con tu correo</button>
       <div class="estado" id="estado"><span class="giro"></span>Cargando…</div>
       <div class="elenco">🎭 <b>¿Eres del elenco?</b> Entra con el correo que pusiste en tu ficha de participante y verás <b>Mi Escenika</b>: tus ensayos, las funciones, los mensajes y los avisos.</div>
     </div>
     <div class="pie">🔒 Tu sesión es privada · escenikamicroteatro.com</div>
-    <div class="pie autoria">Diseño y desarrollo: <a href="https://nafarsare.com" target="_blank" rel="noopener">Nafarsare</a></div>
   </div>
 </div>
 
@@ -114,7 +107,7 @@ function instalarPuente() {
   const llamar = (fn, args) => post({ tipo: "run", fn: fn, args: args }).then(r => {
     if (!r.ok) {
       if (sesionGoogle && /ya no es válido|desactivado|caducado|se ha cerrado/i.test(r.error || "") && !sessionStorage.getItem("escenika_reentrando")) {
-        sessionStorage.setItem("escenika_reentrando", "1"); sessionStorage.removeItem("escenika_ses"); location.reload();   // la sesión ha caducado: se vuelve a entrar sola
+        sessionStorage.setItem("escenika_reentrando", "1"); location.reload();   // la sesión ha caducado: se vuelve a entrar sola
       }
       throw new Error(r.error || "Error");
     }
@@ -153,12 +146,6 @@ function mostrar(html, titulo) {
    ======================================================================== */
 const params = Object.fromEntries(new URLSearchParams(location.search));
 const esPublica = params.accion && params.accion !== "entrar";
-// Enlaces de los correos (?ir=portal/turnos): al entrar se abre directamente esa pantalla del panel
-if (!esPublica && /^[a-z]+(\/[a-z]+)?$/.test(params.ir || "")) {
-  const [irM, irV] = params.ir.split("/");
-  try { sessionStorage.setItem("escenika_pos", JSON.stringify({ m: irM, v: irV || "" })); } catch (e) {}
-  try { history.replaceState(null, "", location.pathname); } catch (e) {}
-}
 if (esPublica) {
   $("caja").innerHTML = '<div class="estado"><span class="giro"></span>Cargando…</div>';
   post({ tipo: "pagina", p: params })
@@ -170,24 +157,8 @@ if (esPublica) {
    Entrar con Google
    ======================================================================== */
 let iniciado = false;
-// Al actualizar la página: si esta pestaña ya tenía la sesión abierta, se vuelve al panel directamente (sin pasar por Google)
-let reanudando = false;
-(function reanudar() {
-  if (esPublica) return;
-  let ses = "";
-  try { ses = sessionStorage.getItem("escenika_ses") || ""; } catch (e) {}
-  if (!ses) return;
-  reanudando = true;
-  estado('<span class="giro"></span>Cargando…');
-  const aGoogle = () => {
-    try { sessionStorage.removeItem("escenika_ses"); } catch (e) {}
-    reanudando = false;
-    if (window.google && google.accounts) iniciarGoogle();   // si Google aún no ha cargado, se inicia solo al cargar
-  };
-  post({ tipo: "reanudar", token: ses }).then(r => { if (r.ok) { sesionGoogle = true; mostrar(r.html, "Escenika · Panel"); } else aGoogle(); }, aGoogle);
-})();
 function iniciarGoogle() {
-  if (esPublica || iniciado || reanudando) return;
+  if (esPublica || iniciado) return;
   iniciado = true;
   if (!window.google || !google.accounts) return estado("No se ha podido cargar Google. Revisa la conexión.", true);
   google.accounts.id.initialize({
@@ -203,18 +174,13 @@ function alEntrar(resp) {
   localStorage.removeItem("escenika_salio");
   estado('<span class="giro"></span>Entrando…');
   post({ tipo: "entrar", idToken: credencial }).then(r => {
-    if (r.ok) {
-      sesionGoogle = true;
-      try { if (r.token) sessionStorage.setItem("escenika_ses", r.token); } catch (e) {}   // para volver al panel al actualizar la página
-      mostrar(r.html, "Escenika · Panel"); return;
-    }
+    if (r.ok) { sesionGoogle = true; mostrar(r.html, "Escenika · Panel"); return; }
     if (r.sinAcceso) {
       $("caja").innerHTML = `<h1>Sin acceso todavía</h1>
         <div class="aviso">La cuenta <b>${r.correo.replace(/</g, "&lt;")}</b> no tiene acceso al panel.</div>
         <p>🎭 <b>¿Participas en Escenika?</b> Entra con la misma cuenta que pusiste en tu ficha de participante. Si aún no la has rellenado, pide el enlace a producción.</p>
         <button class="btn p" onclick="__eskPedir()">Pedir acceso a administración</button>
         <button class="btn s" onclick="__eskOtra()">Entrar con otra cuenta</button>
-        <button class="enlace" type="button" onclick="__eskCorreo()">Entrar con mi correo (sin Google)</button>
         <div class="estado" id="estado"></div>`;
       return;
     }
@@ -232,76 +198,10 @@ function otraCuenta() {
 function salir(token) {
   try { google.accounts.id.disableAutoSelect(); } catch (e) {}
   localStorage.setItem("escenika_salio", "1");
-  try { sessionStorage.removeItem("escenika_ses"); sessionStorage.removeItem("escenika_pos"); } catch (e) {}
   const fuera = () => { location.href = location.pathname; };
   // La sesión se cierra también en el servidor
   if (token) post({ tipo: "run", fn: "cerrarSesionPanel", args: [token] }).then(fuera, fuera); else fuera();
 }
-
-/* ========================================================================
-   ✉️ Entrar con el correo (Yahoo, Hotmail…): contraseña o código por correo
-   ======================================================================== */
-const escH = t => String(t || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-let correoAcc = "";
-function entrarHecho(r) {
-  if (!r.ok) return estado("⚠️ " + (r.error || "No se ha podido entrar."), true);
-  try { if (r.token) sessionStorage.setItem("escenika_ses", r.token); } catch (e) {}
-  mostrar(r.html, "Escenika · Panel");
-}
-function pantallaCorreo() {
-  $("caja").innerHTML = `<h1>Entra con tu correo</h1>
-    <p>Para quien no tiene cuenta de Google (Yahoo, Hotmail…).</p>
-    <form onsubmit="event.preventDefault();__eskClave()">
-      <label class="t" for="accC">Correo</label><input class="campo" type="email" id="accC" autocomplete="username" value="${escH(correoAcc)}" required>
-      <label class="t" for="accK">Contraseña</label><input class="campo" type="password" id="accK" autocomplete="current-password">
-      <button class="btn p" type="submit">Entrar</button>
-    </form>
-    <button class="btn s" type="button" onclick="__eskCodigo()">Enviarme un código por correo</button>
-    <div class="nota">¿Es la primera vez o has olvidado tu contraseña? Pide un código: al entrar podrás crearla.</div>
-    <div class="estado" id="estado"></div>
-    <button class="enlace" type="button" onclick="__eskOtra()">← Entrar con Google</button>`;
-  setTimeout(() => $(correoAcc ? "accK" : "accC").focus(), 50);
-}
-function entrarClave() {
-  correoAcc = $("accC").value.trim();
-  if (!correoAcc) return estado("Escribe tu correo.", true);
-  if (!$("accK").value) return estado("Escribe tu contraseña o pide un código.", true);
-  estado('<span class="giro"></span>Entrando…');
-  post({ tipo: "entrarClave", correo: correoAcc, clave: $("accK").value }).then(entrarHecho, e => estado("⚠️ " + e.message, true));
-}
-function pedirCodigo() {
-  const c = $("accC") ? $("accC").value.trim() : correoAcc;
-  if (!c) return estado("Escribe tu correo.", true);
-  correoAcc = c;
-  estado('<span class="giro"></span>Enviando el código…');
-  post({ tipo: "codigo", correo: correoAcc }).then(r => {
-    if (!r.ok) return estado("⚠️ " + r.error, true);
-    $("caja").innerHTML = `<h1>Escribe el código</h1>
-      <p>${escH(r.mensaje)}</p>
-      <form onsubmit="event.preventDefault();__eskEntrarCodigo()">
-        <label class="t" for="accN">Código de 6 cifras</label>
-        <input class="campo codigo" id="accN" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required>
-        <label class="t" for="accP">Crea una contraseña para la próxima vez <span style="font-weight:400">(opcional, mínimo 8 caracteres)</span></label>
-        <input class="campo" type="password" id="accP" autocomplete="new-password" minlength="8">
-        <button class="btn p" type="submit">Entrar</button>
-      </form>
-      <button class="btn s" type="button" onclick="__eskCodigo()">Enviarme otro código</button>
-      <div class="estado" id="estado"></div>
-      <button class="enlace" type="button" onclick="__eskCorreo()">← Volver</button>`;
-    setTimeout(() => $("accN").focus(), 50);
-  }, e => estado("⚠️ " + e.message, true));
-}
-function entrarCodigo() {
-  const cod = $("accN").value.replace(/\D/g, ""), nueva = $("accP").value;
-  if (cod.length !== 6) return estado("El código tiene 6 cifras.", true);
-  if (nueva && nueva.length < 8) return estado("La contraseña tiene que tener al menos 8 caracteres (o déjala en blanco).", true);
-  estado('<span class="giro"></span>Entrando…');
-  post({ tipo: "entrarCodigo", correo: correoAcc, codigo: cod, nueva: nueva }).then(entrarHecho, e => estado("⚠️ " + e.message, true));
-}
-window.__eskCorreo = pantallaCorreo;
-window.__eskClave = entrarClave;
-window.__eskCodigo = pedirCodigo;
-window.__eskEntrarCodigo = entrarCodigo;
 
 window.__eskIniciar = iniciarGoogle;
 window.__eskPedir = pedirAcceso;
