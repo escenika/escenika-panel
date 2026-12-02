@@ -30,7 +30,7 @@
     api: "https://script.google.com/macros/s/AKfycbxpz_qancQQRnDQd6huykOIWCXt_Sh3z1QjiHPwd335pq5sfDtmAfNEv7g-jyXCLMwpuw/exec"
   };
 </script>
-<script src="https://accounts.google.com/gsi/client" async defer onload="window.__eskIniciar && window.__eskIniciar()"></script>
+<!-- El botón de Google se carga solo cuando hace falta (si el dispositivo ya tiene la sesión abierta, no se carga) -->
 <style>
   *{box-sizing:border-box}
   html,body{margin:0;min-height:100%;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1d1d1f;background:#100C0A}
@@ -79,6 +79,43 @@
 const CLIENT_ID = ESCENIKA_CONFIG.clientId, API_URL = ESCENIKA_CONFIG.api;
 const $ = id => document.getElementById(id);
 let credencial = null, sesionGoogle = false;
+/* 📱 SESIÓN Y COPIA DEL PANEL EN ESTE DISPOSITIVO (V.2.31)
+   · escenika_sesion: la sesión (token y caducidad, 30 días que se renuevan al usarla). Así no hay que pasar por Google
+     cada vez que se abre el panel (en el móvil, cada vez que se abre desde el icono o un enlace).
+   · escenika_panel: la última página del panel (7 días). Se enseña al momento y, mientras, se pregunta al servidor
+     si la sesión sigue valiendo y si hay versión nueva: si la hay, se cambia sola.
+   · «Cerrar sesión» lo borra todo (también lo que el panel guarda de cada pantalla: esk_…). */
+const SES_K = "escenika_sesion", COPIA_K = "escenika_panel", DIAS_COPIA = 7, HORAS_COPIA_FRESCA = 6;
+const alm = (() => { try { localStorage.setItem("esk_t", "1"); localStorage.removeItem("esk_t"); return localStorage; } catch (e) { return null; } })();
+function leerSesion() {
+  try {
+    const o = alm && JSON.parse(alm.getItem(SES_K) || "null");
+    if (o && o.token && o.exp > Date.now()) return o;
+    const t = sessionStorage.getItem("escenika_ses");   // la de esta pestaña (versión anterior de esta página)
+    return t ? { token: t, exp: Date.now() + 3600000 } : null;
+  } catch (e) { return null; }
+}
+function guardarSesion(token, dias) {
+  try { if (alm && token) alm.setItem(SES_K, JSON.stringify({ token: token, exp: Date.now() + (dias || 30) * 86400000 })); } catch (e) {}
+}
+function leerCopia(token) {
+  try {
+    const o = alm && JSON.parse(alm.getItem(COPIA_K) || "null");
+    return o && o.token === token && o.html && Date.now() - o.t < DIAS_COPIA * 86400000 ? o : null;
+  } catch (e) { return null; }
+}
+function guardarCopia(token, html, huella) {
+  if (!alm || !html) return;
+  try { alm.setItem(COPIA_K, JSON.stringify({ token: token, html: html, huella: huella || "", t: Date.now() })); }
+  catch (e) { try { alm.removeItem(COPIA_K); } catch (x) {} }   // no cabe: sin copia (solo se pierde la rapidez)
+}
+function olvidarSesion() {
+  try { if (alm) { alm.removeItem(SES_K); alm.removeItem(COPIA_K); } sessionStorage.removeItem("escenika_ses"); } catch (e) {}
+}
+function olvidarTodo() {
+  olvidarSesion();
+  try { if (alm) Object.keys(alm).filter(k => /^esk_/.test(k)).forEach(k => alm.removeItem(k)); } catch (e) {}
+}
 
 function post(datos) {
   return fetch(API_URL, {
@@ -107,6 +144,7 @@ function instalarPuente() {
   const llamar = (fn, args) => post({ tipo: "run", fn: fn, args: args }).then(r => {
     if (!r.ok) {
       if (sesionGoogle && /ya no es válido|desactivado|caducado|se ha cerrado/i.test(r.error || "") && !sessionStorage.getItem("escenika_reentrando")) {
+        olvidarSesion();   // la sesión guardada ya no vale
         sessionStorage.setItem("escenika_reentrando", "1"); location.reload();   // la sesión ha caducado: se vuelve a entrar sola
       }
       throw new Error(r.error || "Error");
@@ -154,11 +192,54 @@ if (esPublica) {
 }
 
 /* ========================================================================
+   📱 Volver a abrir el panel sin pasar por Google (sesión guardada en el dispositivo)
+   ======================================================================== */
+let reanudando = false;
+function reanudar(ses) {
+  reanudando = true;
+  const copia = leerCopia(ses.token);
+  const fresca = copia && Date.now() - copia.t < HORAS_COPIA_FRESCA * 3600000;
+  if (copia) { sesionGoogle = true; mostrar(copia.html, "Escenika · Panel"); }   // al momento, con la copia
+  else estado('<span class="giro"></span>Abriendo tu panel…');
+  post({ tipo: "reanudar", token: ses.token, huella: fresca ? copia.huella : "" }).then(r => {
+    if (!r.ok) {                       // la sesión ha caducado o se ha cerrado: a entrar con Google
+      olvidarSesion();
+      if (copia) location.reload(); else { reanudando = false; cargarGoogle(); }
+      return;
+    }
+    guardarSesion(ses.token, r.dias);
+    if (r.igual) return;              // la copia que se está viendo sigue valiendo
+    guardarCopia(ses.token, r.html, r.huella);
+    if (!copia) { sesionGoogle = true; mostrar(r.html, "Escenika · Panel"); }
+    // Versión nueva o permisos nuevos: se recarga (y sale al momento con la copia nueva). Una página del panel no se puede
+    // escribir dos veces en la misma ventana (sus variables ya existen), por eso se recarga en vez de volver a escribirla.
+    else if (copia.huella !== r.huella) location.reload();
+  }).catch(() => {
+    if (copia) return;                // sin conexión: se queda la copia
+    reanudando = false;
+    estado("⚠️ No hay conexión con el servidor. Vuelve a intentarlo.", true);
+    cargarGoogle();
+  });
+}
+
+/* ========================================================================
    Entrar con Google
    ======================================================================== */
-let iniciado = false;
+let iniciado = false, googleCargando = false;
+function cargarGoogle() {
+  if (esPublica || reanudando) return;
+  if (window.google && google.accounts) return iniciarGoogle();
+  if (googleCargando) return;
+  googleCargando = true;
+  estado('<span class="giro"></span>Cargando…');
+  const sc = document.createElement("script");
+  sc.src = "https://accounts.google.com/gsi/client"; sc.async = true;
+  sc.onload = iniciarGoogle;
+  sc.onerror = () => estado("No se ha podido cargar Google. Revisa la conexión.", true);
+  document.head.appendChild(sc);
+}
 function iniciarGoogle() {
-  if (esPublica || iniciado) return;
+  if (esPublica || iniciado || reanudando) return;
   iniciado = true;
   if (!window.google || !google.accounts) return estado("No se ha podido cargar Google. Revisa la conexión.", true);
   google.accounts.id.initialize({
@@ -174,7 +255,11 @@ function alEntrar(resp) {
   localStorage.removeItem("escenika_salio");
   estado('<span class="giro"></span>Entrando…');
   post({ tipo: "entrar", idToken: credencial }).then(r => {
-    if (r.ok) { sesionGoogle = true; mostrar(r.html, "Escenika · Panel"); return; }
+    if (r.ok) {
+      sesionGoogle = true;
+      guardarSesion(r.token, r.dias); guardarCopia(r.token, r.html, r.huella);   // 📱 la próxima vez, sin pasar por Google
+      mostrar(r.html, "Escenika · Panel"); return;
+    }
     if (r.sinAcceso) {
       $("caja").innerHTML = `<h1>Sin acceso todavía</h1>
         <div class="aviso">La cuenta <b>${r.correo.replace(/</g, "&lt;")}</b> no tiene acceso al panel.</div>
@@ -197,6 +282,7 @@ function otraCuenta() {
 }
 function salir(token) {
   try { google.accounts.id.disableAutoSelect(); } catch (e) {}
+  olvidarTodo();   // 📱 fuera la sesión, la copia del panel y lo guardado de cada pantalla
   localStorage.setItem("escenika_salio", "1");
   const fuera = () => { location.href = location.pathname; };
   // La sesión se cierra también en el servidor
@@ -206,8 +292,15 @@ function salir(token) {
 window.__eskIniciar = iniciarGoogle;
 window.__eskPedir = pedirAcceso;
 window.__eskOtra = otraCuenta;
-if (window.google && google.accounts) iniciarGoogle();   // por si Google ya había cargado
+// 🔔 Notificaciones del sistema y página de entrada guardada (sw.js, en la misma carpeta que esta página)
+if ("serviceWorker" in navigator) window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+if (!esPublica) {
+  let salio = false; try { salio = !!localStorage.getItem("escenika_salio"); } catch (e) {}
+  const ses = salio ? null : leerSesion();
+  if (ses) reanudar(ses); else cargarGoogle();
+}
 })();
 </script>
 </body>
+</html>
 </html>
