@@ -171,6 +171,9 @@ function instalarPuente() {
 
 // Muestra una página que viene de Apps Script (el panel o una página pública)
 function mostrar(html, titulo) {
+  // 🖥️ Si se llama mientras esta página aún se está leyendo (la copia guardada sale al momento), document.open() no borra
+  // nada y el panel se escribe DEBAJO de la tarjeta de entrada, que se queda encima en «Cargando…». Se espera a que termine.
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", () => mostrar(html, titulo), { once: true }); return; }
   instalarPuente();
   const meta = '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><meta name="theme-color" content="#100C0A">' +
     '<link rel="icon" type="image/png" href="/marca/favicon-64.png"><link rel="apple-touch-icon" href="/marca/apple-touch-icon.png"><link rel="manifest" href="/marca/manifest.webmanifest">';
@@ -302,5 +305,4 @@ if (!esPublica) {
 })();
 </script>
 </body>
-</html>
 </html>
